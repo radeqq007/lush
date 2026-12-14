@@ -3,16 +3,16 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
+	"sort"
 	"strings"
 	"syscall"
 
 	"github.com/Shopify/go-lua"
 )
-
-var cmd string
 
 type Lush struct {
 	tasks   map[string]bool
@@ -38,9 +38,10 @@ func main() {
 	}
 
 	if len(os.Args) < 2 {
-		fmt.Println("No arguments provided.")
-		fmt.Println("Usage: lush <task>\n")
-		lush.listTasks()
+		fmt.Fprintln(os.Stderr, "No arguments provided.")
+		fmt.Fprintln(os.Stderr, "Usage: lush <task> [args...]")
+		fmt.Fprintln(os.Stderr)
+		lush.listTasks(os.Stderr)
 		os.Exit(2)
 	}
 
@@ -48,25 +49,35 @@ func main() {
 
 	if !lush.tasks[taskName] {
 		fmt.Fprintf(os.Stderr, "lush: task %q not found.\n", taskName)
-		lush.listTasks()
+		lush.listTasks(os.Stderr)
 		os.Exit(1)
 	}
 
+	lush.running = []string{taskName}
+
 	l.Field(lua.RegistryIndex, "lush_task_"+taskName)
+
 	taskArgs := os.Args[2:]
 	for _, a := range taskArgs {
 		l.PushString(a)
 	}
+
 	if err := l.ProtectedCall(len(taskArgs), 0, 0); err != nil {
 		fmt.Fprintf(os.Stderr, "lush: task %q failed: %v\n", taskName, err)
 		os.Exit(1)
 	}
 }
 
-func (lush Lush) listTasks() {
-	fmt.Println("Available tasks:")
+func (lush *Lush) listTasks(w io.Writer) {
+	names := make([]string, 0, len(lush.tasks))
 	for t := range lush.tasks {
-		fmt.Fprintf(os.Stderr, "  - %s\n", t)
+		names = append(names, t)
+	}
+	sort.Strings(names)
+
+	fmt.Fprintln(w, "Available tasks:")
+	for _, t := range names {
+		fmt.Fprintf(w, "  - %s\n", t)
 	}
 }
 
@@ -98,10 +109,11 @@ func runCmd(l *lua.State) int {
 
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() == context.Canceled {
-			lua.Errorf(l, "\ncommand interrupted by user")
+			lua.Errorf(l, "command %s interrupted by user", args[0])
 		} else {
-			lua.Errorf(l, "command failed: %v", err)
+			lua.Errorf(l, "command %s failed: %s", args[0], err.Error())
 		}
+		panic("unreachable")
 	}
 
 	return 0
@@ -110,12 +122,12 @@ func runCmd(l *lua.State) int {
 func (lush *Lush) registerTask(l *lua.State) int {
 	name, ok := l.ToString(1)
 	if !ok {
-		lua.Errorf(l, "task() expected a string as first argument.")
+		lua.Errorf(l, "task() expected a string as first argument")
 		panic("unreachable")
 	}
 
 	if !l.IsFunction(2) {
-		lua.Errorf(l, "task() expected function as second argument.")
+		lua.Errorf(l, "task() expected function as second argument")
 		panic("unreachable")
 	}
 
@@ -130,7 +142,7 @@ func (lush *Lush) registerTask(l *lua.State) int {
 func (lush *Lush) runTask(l *lua.State) int {
 	name, ok := l.ToString(1)
 	if !ok {
-		lua.Errorf(l, "run_task() expected a string as first argument.")
+		lua.Errorf(l, "run_task() expected a string as first argument")
 		panic("unreachable")
 	}
 
@@ -148,14 +160,14 @@ func (lush *Lush) runTask(l *lua.State) int {
 	}
 
 	lush.running = append(lush.running, name)
-	defer func() { lush.running = lush.running[:len(lush.running)-1] }()
+	defer func() {
+		lush.running = lush.running[:len(lush.running)-1]
+	}()
 
 	n := l.Top()
 
-	lush.running = append(lush.running, name)
-	defer func() { lush.running = lush.running[:len(lush.running)-1] }()
-
 	l.Field(lua.RegistryIndex, "lush_task_"+name)
+
 	for i := 2; i <= n; i++ {
 		l.PushValue(i)
 	}
