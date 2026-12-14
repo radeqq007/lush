@@ -53,7 +53,11 @@ func main() {
 	}
 
 	l.Field(lua.RegistryIndex, "lush_task_"+taskName)
-	if err := l.ProtectedCall(0, 0, 0); err != nil {
+	taskArgs := os.Args[2:]
+	for _, a := range taskArgs {
+		l.PushString(a)
+	}
+	if err := l.ProtectedCall(len(taskArgs), 0, 0); err != nil {
 		fmt.Fprintf(os.Stderr, "lush: task %q failed: %v\n", taskName, err)
 		os.Exit(1)
 	}
@@ -146,8 +150,16 @@ func (lush *Lush) runTask(l *lua.State) int {
 	lush.running = append(lush.running, name)
 	defer func() { lush.running = lush.running[:len(lush.running)-1] }()
 
+	n := l.Top()
+
+	lush.running = append(lush.running, name)
+	defer func() { lush.running = lush.running[:len(lush.running)-1] }()
+
 	l.Field(lua.RegistryIndex, "lush_task_"+name)
-	l.Call(0, 0)
+	for i := 2; i <= n; i++ {
+		l.PushValue(i)
+	}
+	l.Call(n-1, 0)
 
 	return 0
 }
