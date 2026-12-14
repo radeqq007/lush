@@ -13,8 +13,9 @@ go install github.com/radeqq007/lush@latest
 ```lua
 local output = "bin/lush"
 
-task("build", function()
-  run("go", "build", "-o", output)
+task("build", function(target)
+  target = target or output
+  run("go", "build", "-o", target)
   print("Compiled.")
 end)
 
